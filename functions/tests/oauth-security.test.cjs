@@ -60,3 +60,25 @@ test("rejects invalid state before touching the database", async () => {
   await assert.rejects(consumeState(db,"calendarAuthStates","../bad",now));
   assert.equal(db.counts().transactions,0);
 });
+
+test("uses only the explicitly registered callback, with HTTP limited to local emulator", () => {
+  const { configuredRedirect } = require("../oauth-security");
+  const registered = "https://example.invalid/api/oauth/callback";
+  assert.equal(configuredRedirect(registered), registered);
+  const local = "http://localhost:5001/example/us-central1/api/oauth/callback";
+  assert.equal(configuredRedirect(local, true), local);
+  for (const bad of [undefined, "", local, "https://user@example.invalid/oauth/callback",
+    registered + "?query=x", registered + "#x", "https://example.invalid/other",
+    "https://example.invalid/oauth/callback/"]) assert.throws(() => configuredRedirect(bad));
+  assert.throws(() => configuredRedirect("http://example.invalid/oauth/callback", true));
+});
+test("accepts exact HTTPS origins only, with explicit local emulator exception", () => {
+  const { configuredOrigins } = require("../oauth-security");
+  assert.deepEqual(configuredOrigins("https://example.invalid, https://other.invalid,https://example.invalid"),
+    ["https://example.invalid","https://other.invalid"]);
+  assert.deepEqual(configuredOrigins(undefined), []);
+  assert.deepEqual(configuredOrigins("http://localhost:5173", true), ["http://localhost:5173"]);
+  for (const bad of ["*", "null", "https://example.invalid/path", "https://example.invalid/",
+    "https://user@example.invalid", "http://localhost:5173", "https://example.invalid?x=1"])
+    assert.throws(() => configuredOrigins(bad));
+});
