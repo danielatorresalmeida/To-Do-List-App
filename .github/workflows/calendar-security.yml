@@ -1,0 +1,17 @@
+name: Calendar OAuth security tests
+on:
+  pull_request:
+  push:
+    branches: [main, feature/calendar-oauth-hardening]
+permissions:
+  contents: read
+jobs:
+  oauth-security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check functions/index.js && node --check functions/oauth-security.js
+      - run: node --test functions/tests/oauth-security.test.cjs
