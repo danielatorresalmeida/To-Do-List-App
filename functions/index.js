@@ -4,15 +4,24 @@ const cors = require("cors");
 const functions = require("firebase-functions");
 const { onRequest } = require("firebase-functions/v2/https");
 const admin = require("firebase-admin");
-const { escapeHtml, validState, validCode, consumeState } = require("./oauth-security");
+const { escapeHtml, validState, validCode, consumeState, configuredRedirect, configuredOrigins } = require("./oauth-security");
 
 admin.initializeApp();
 
 const db = admin.firestore();
 const app = express();
 
-app.use(cors({ origin: true }));
-app.use(express.json());
+const isEmulator = () => process.env.FUNCTIONS_EMULATOR === "true";
+const allowedOrigins = () => configuredOrigins(process.env.CALENDAR_APP_ORIGINS, isEmulator());
+app.use(cors({ origin(origin, callback) {
+  try { callback(null, typeof origin === "string" && allowedOrigins().includes(origin)); }
+  catch { callback(null, false); }
+}}));
+app.use(express.json({ limit: "64kb" }));
+app.use((req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
 
 const AUTH_STATE_COLLECTION = "calendarAuthStates";
 const TOKEN_COLLECTION = "calendarTokens";
@@ -31,11 +40,7 @@ const getOAuthConfig = () => {
   return { clientId, clientSecret };
 };
 
-const getRedirectUri = (req) => {
-  const forwarded = req.headers["x-forwarded-proto"];
-  const protocol = forwarded ? forwarded.split(",")[0] : req.protocol || "https";
-  return `${protocol}://${req.get("host")}/oauth/callback`;
-};
+const getRedirectUri = () => configuredRedirect(process.env.GOOGLE_OAUTH_REDIRECT_URI, isEmulator());
 
 const renderHtml = (title, message, success = false) => `
 <!doctype html>
@@ -59,7 +64,9 @@ const renderHtml = (title, message, success = false) => `
     </div>
     <script>
       if (${success}) {
-        window.opener?.postMessage({ type: "google-calendar-connected" }, "*");
+        for (const origin of ${JSON.stringify(success ? allowedOrigins() : []).replace(/</g, "\\u003c")}) {
+          window.opener?.postMessage({ type: "google-calendar-connected" }, origin);
+        }
         setTimeout(() => window.close(), 1200);
       }
     </script>
@@ -109,6 +116,8 @@ const exchangeCodeForTokens = async ({ code, redirectUri }) => {
   });
   const response = await fetch(GOOGLE_TOKEN_ENDPOINT, {
     method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(10000),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: payload
   });
@@ -129,6 +138,8 @@ const refreshAccessToken = async (refreshToken) => {
   });
   const response = await fetch(GOOGLE_TOKEN_ENDPOINT, {
     method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(10000),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: payload
   });
@@ -174,6 +185,8 @@ const getAccessToken = async (uid) => {
 const callCalendarApi = async (accessToken, path, options = {}) => {
   const response = await fetch(`${GOOGLE_CALENDAR_API}${path}`, {
     ...options,
+    redirect: "error",
+    signal: AbortSignal.timeout(10000),
     headers: {
       Authorization: `Bearer ${accessToken}`,
       "Content-Type": "application/json",
@@ -193,12 +206,13 @@ app.get(
   requireAuth,
   wrap(async (req, res) => {
     const { clientId } = getOAuthConfig();
+    const redirectUri = getRedirectUri();
+    if (!allowedOrigins().length) throw new Error("Missing allowed app origin configuration.");
     const state = crypto.randomBytes(16).toString("hex");
     await db.collection(AUTH_STATE_COLLECTION).doc(state).set({
       uid: req.user.uid,
       createdAt: admin.firestore.FieldValue.serverTimestamp()
     });
-    const redirectUri = getRedirectUri(req);
     const params = new URLSearchParams({
       client_id: clientId,
       redirect_uri: redirectUri,
@@ -227,9 +241,9 @@ app.get("/oauth/callback", async (req, res) => {
     return;
   }
   try {
+    const redirectUri = getRedirectUri();
+    if (!allowedOrigins().length) throw new Error("Missing allowed app origin configuration.");
     const uid = await consumeState(db, AUTH_STATE_COLLECTION, state);
-
-    const redirectUri = getRedirectUri(req);
     const tokenData = await exchangeCodeForTokens({ code, redirectUri });
 
     const tokenRef = db.collection(TOKEN_COLLECTION).doc(uid);
