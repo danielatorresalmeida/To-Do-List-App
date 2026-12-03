@@ -4,6 +4,7 @@ const cors = require("cors");
 const functions = require("firebase-functions");
 const { onRequest } = require("firebase-functions/v2/https");
 const admin = require("firebase-admin");
+const { escapeHtml, validState, validCode, consumeState } = require("./oauth-security");
 
 admin.initializeApp();
 
@@ -19,7 +20,6 @@ const GOOGLE_AUTH_BASE = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 const GOOGLE_CALENDAR_API = "https://www.googleapis.com/calendar/v3";
 const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar";
-const STATE_TTL_MS = 10 * 60 * 1000;
 
 const getOAuthConfig = () => {
   const config = functions.config?.() || {};
@@ -42,7 +42,7 @@ const renderHtml = (title, message, success = false) => `
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>${title}</title>
+    <title>${escapeHtml(title)}</title>
     <style>
       body { font-family: Arial, sans-serif; background:#0b1626; color:#fff; display:flex; align-items:center; justify-content:center; min-height:100vh; }
       .card { background:#142338; padding:24px; border-radius:16px; max-width:420px; text-align:center; }
@@ -54,8 +54,8 @@ const renderHtml = (title, message, success = false) => `
   <body>
     <div class="card">
       <span class="badge">${success ? "Connected" : "Error"}</span>
-      <h1>${title}</h1>
-      <p>${message}</p>
+      <h1>${escapeHtml(title)}</h1>
+      <p>${escapeHtml(message)}</p>
     </div>
     <script>
       if (${success}) {
@@ -214,30 +214,25 @@ app.get(
 );
 
 app.get("/oauth/callback", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.set("Referrer-Policy", "no-referrer");
+  res.set("X-Content-Type-Options", "nosniff");
   const { code, state, error } = req.query;
   if (error) {
-    res.status(400).send(renderHtml("Authorization failed", String(error)));
+    res.status(400).send(renderHtml("Authorization failed", "Google authorization was not completed. Please try again."));
     return;
   }
-  if (!code || !state) {
+  if (!validCode(code) || !validState(state)) {
     res.status(400).send(renderHtml("Missing data", "OAuth flow returned invalid data."));
     return;
   }
   try {
-    const stateDoc = await db.collection(AUTH_STATE_COLLECTION).doc(String(state)).get();
-    if (!stateDoc.exists) {
-      throw new Error("Invalid or expired session. Please try again.");
-    }
-    const stateData = stateDoc.data();
-    const createdAt = stateData.createdAt?.toDate?.() || new Date();
-    if (Date.now() - createdAt.getTime() > STATE_TTL_MS) {
-      throw new Error("Session expired. Please try again.");
-    }
+    const uid = await consumeState(db, AUTH_STATE_COLLECTION, state);
 
     const redirectUri = getRedirectUri(req);
-    const tokenData = await exchangeCodeForTokens({ code: String(code), redirectUri });
+    const tokenData = await exchangeCodeForTokens({ code, redirectUri });
 
-    const tokenRef = db.collection(TOKEN_COLLECTION).doc(stateData.uid);
+    const tokenRef = db.collection(TOKEN_COLLECTION).doc(uid);
     const existing = await tokenRef.get();
     const existingRefreshToken = existing.exists ? existing.data()?.refreshToken : null;
     const refreshToken = tokenData.refresh_token || existingRefreshToken;
@@ -256,11 +251,9 @@ app.get("/oauth/callback", async (req, res) => {
       },
       { merge: true }
     );
-    await stateDoc.ref.delete();
     res.status(200).send(renderHtml("Google Calendar connected", "You can return to the app.", true));
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Unable to finish authentication.";
-    res.status(400).send(renderHtml("Authorization failed", message));
+    res.status(400).send(renderHtml("Authorization failed", "Unable to finish authentication. Please start a new connection attempt."));
   }
 });
 
