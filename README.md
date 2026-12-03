@@ -103,6 +103,8 @@ npm run test:watch
 ---
 
 ## Google Calendar sync (Firebase Cloud Functions)
+
+**Pending security update (PR #2):** Before deploying the hardened backend, configure `GOOGLE_OAUTH_REDIRECT_URI` to the exact callback URI registered with Google, including the function path; configure `CALENDAR_APP_ORIGINS` as a comma-separated list of exact frontend origins (scheme, hostname and optional port, no path or trailing slash). For example, the GitHub Pages site origin is `https://danielatorresalmeida.github.io`. HTTP origins and callback URLs are allowed only on loopback with `FUNCTIONS_EMULATOR=true`. Do not trust a request Host or forwarded protocol header for callback configuration. Missing or invalid settings prevent completing OAuth. Confirm frontend popup message validation and actual deployed Firestore rules separately. No Firebase changes are made by this PR.
 1. Create a Google Cloud OAuth client (Web) and enable the Google Calendar API for the project.
 2. Set Cloud Functions env vars (either process envs or Firebase config):
    - `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET`
