@@ -36,4 +36,34 @@ async function consumeState(db, collection, state, now = Date.now()) {
   });
 }
 
-module.exports = { escapeHtml, validState, validCode, consumeState };
+// The registered callback is operator configuration, never a request header.
+// HTTP is allowed only for a local Firebase emulator.
+function configuredRedirect(value, emulator = false) {
+  if (typeof value !== "string" || !value || value.trim() !== value)
+    throw new Error("Missing registered OAuth callback configuration.");
+  let url;
+  try { url = new URL(value); } catch { throw new Error("Invalid OAuth callback configuration."); }
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.username || url.password || url.search || url.hash ||
+      !url.pathname.endsWith("/oauth/callback") ||
+      !(url.protocol === "https:" || (emulator && local && url.protocol === "http:")) ||
+      url.href !== value)
+    throw new Error("Invalid OAuth callback configuration.");
+  return url.href;
+}
+
+function configuredOrigins(value, emulator = false) {
+  if (typeof value !== "string" || !value.trim()) return [];
+  return [...new Set(value.split(",").map(entry => {
+    const origin = entry.trim();
+    let url;
+    try { url = new URL(origin); } catch { throw new Error("Invalid app origin configuration."); }
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (origin !== url.origin || !(url.protocol === "https:" ||
+        (emulator && local && url.protocol === "http:")))
+      throw new Error("Invalid app origin configuration.");
+    return origin;
+  }))];
+}
+
+module.exports = { escapeHtml, validState, validCode, consumeState, configuredRedirect, configuredOrigins };
