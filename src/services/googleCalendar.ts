@@ -1,4 +1,6 @@
 import { getIdToken } from "./auth";
+import { auth } from "./firebase";
+import { browserCalendarStorage, readCalendarSession, writeCalendarSession } from "./calendarSession";
 import { calendarServiceBase, checkedCalendarAuthorization } from "./calendarPopup";
 
 export interface GoogleCalendarEvent {
@@ -39,7 +41,6 @@ const normalizedFunctionsBaseUrl = rawFunctionsBaseUrl?.trim() || "";
 const hasFunctionsBaseUrl = normalizedFunctionsBaseUrl.length > 0;
 
 
-const TOKEN_STORAGE_KEY = "googleCalendarAccessToken";
 
 export const calendarMode: CalendarStatus["mode"] = hasFunctionsBaseUrl ? "server" : "client";
 
@@ -48,22 +49,13 @@ export const isServerCalendarMode = calendarMode === "server";
 export const isClientCalendarMode = calendarMode === "client";
 
 export const setCalendarAccessToken = (token: string | null) => {
-  if (typeof sessionStorage === "undefined") {
-    return;
-  }
-  if (token) {
-    sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
-  } else {
-    sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-  }
+  const uid = auth?.currentUser?.uid || null;
+  const stored = writeCalendarSession(browserCalendarStorage(), uid, token);
+  if (token && (!uid || !stored)) throw new Error("Cannot save the calendar session. Sign in and enable session storage.");
 };
 
-const getCalendarAccessToken = () => {
-  if (typeof sessionStorage === "undefined") {
-    return null;
-  }
-  return sessionStorage.getItem(TOKEN_STORAGE_KEY);
-};
+const getCalendarAccessToken = () =>
+  readCalendarSession(browserCalendarStorage(), auth?.currentUser?.uid || null);
 
 const getFunctionsBaseUrl = () => {
   if (!hasFunctionsBaseUrl) throw new Error("Missing VITE_FUNCTIONS_BASE_URL.");
