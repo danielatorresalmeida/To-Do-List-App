@@ -106,7 +106,7 @@ const Calendar: React.FC = () => {
       } else {
         const result = await connectGoogleCalendar();
         if (controller.signal.aborted) return;
-        setCalendarAccessToken(result.accessToken);
+        setCalendarAccessToken(result.accessToken, result.user.uid);
         setCalendarConnected(true);
       }
       setStatus({ tone: "success", message: "Google Calendar connected successfully." });
