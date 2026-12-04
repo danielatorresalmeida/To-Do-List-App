@@ -48,8 +48,9 @@ export const isServerCalendarMode = calendarMode === "server";
 
 export const isClientCalendarMode = calendarMode === "client";
 
-export const setCalendarAccessToken = (token: string | null) => {
+export const setCalendarAccessToken = (token: string | null, expectedUid?: string) => {
   const uid = auth?.currentUser?.uid || null;
+  if (token && (!expectedUid || expectedUid !== uid)) throw new Error("Account changed during calendar authorization.");
   const stored = writeCalendarSession(browserCalendarStorage(), uid, token);
   if (token && (!uid || !stored)) throw new Error("Cannot save the calendar session. Sign in and enable session storage.");
 };
