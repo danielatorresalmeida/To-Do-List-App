@@ -82,3 +82,10 @@ test("accepts exact HTTPS origins only, with explicit local emulator exception",
     "https://user@example.invalid", "http://localhost:5173", "https://example.invalid?x=1"])
     assert.throws(() => configuredOrigins(bad));
 });
+
+test("event identifiers cannot escape the expected calendar resource path", () => {
+  const { calendarEventPath } = require("../oauth-security");
+  assert.equal(calendarEventPath("abc123_20261204T090000Z"), "/calendars/primary/events/abc123_20261204T090000Z");
+  for (const id of [null, "", ".", "..", "../calendarList", "abc/def", "abc?x=y", "abc#x", "%2e%2e", "x".repeat(1025)])
+    assert.throws(() => calendarEventPath(id));
+});
