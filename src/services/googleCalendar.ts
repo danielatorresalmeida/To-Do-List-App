@@ -1,4 +1,7 @@
 import { getIdToken } from "./auth";
+import { auth } from "./firebase";
+import { browserCalendarStorage, readCalendarSession, writeCalendarSession } from "./calendarSession";
+import { calendarServiceBase, checkedCalendarAuthorization } from "./calendarPopup";
 
 export interface GoogleCalendarEvent {
   id: string;
@@ -36,43 +39,28 @@ export interface ListCalendarEventsParams {
 const rawFunctionsBaseUrl = import.meta.env.VITE_FUNCTIONS_BASE_URL as string | undefined;
 const normalizedFunctionsBaseUrl = rawFunctionsBaseUrl?.trim() || "";
 const hasFunctionsBaseUrl = normalizedFunctionsBaseUrl.length > 0;
-const isFunctionsBaseUrlValid = hasFunctionsBaseUrl && /^https?:\/\//i.test(normalizedFunctionsBaseUrl);
-const functionsBaseUrl = isFunctionsBaseUrlValid ? normalizedFunctionsBaseUrl : "";
 
-const TOKEN_STORAGE_KEY = "googleCalendarAccessToken";
 
-export const calendarMode: CalendarStatus["mode"] = isFunctionsBaseUrlValid ? "server" : "client";
+
+export const calendarMode: CalendarStatus["mode"] = hasFunctionsBaseUrl ? "server" : "client";
 
 export const isServerCalendarMode = calendarMode === "server";
 
 export const isClientCalendarMode = calendarMode === "client";
 
-export const setCalendarAccessToken = (token: string | null) => {
-  if (typeof sessionStorage === "undefined") {
-    return;
-  }
-  if (token) {
-    sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
-  } else {
-    sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-  }
+export const setCalendarAccessToken = (token: string | null, expectedUid?: string) => {
+  const uid = auth?.currentUser?.uid || null;
+  if (token && (!expectedUid || expectedUid !== uid)) throw new Error("Account changed during calendar authorization.");
+  const stored = writeCalendarSession(browserCalendarStorage(), uid, token);
+  if (token && (!uid || !stored)) throw new Error("Cannot save the calendar session. Sign in and enable session storage.");
 };
 
-const getCalendarAccessToken = () => {
-  if (typeof sessionStorage === "undefined") {
-    return null;
-  }
-  return sessionStorage.getItem(TOKEN_STORAGE_KEY);
-};
+const getCalendarAccessToken = () =>
+  readCalendarSession(browserCalendarStorage(), auth?.currentUser?.uid || null);
 
 const getFunctionsBaseUrl = () => {
-  if (!isFunctionsBaseUrlValid) {
-    if (hasFunctionsBaseUrl) {
-      throw new Error("Invalid VITE_FUNCTIONS_BASE_URL. Use a full http(s) URL.");
-    }
-    throw new Error("Missing VITE_FUNCTIONS_BASE_URL.");
-  }
-  return functionsBaseUrl.replace(/\/$/, "");
+  if (!hasFunctionsBaseUrl) throw new Error("Missing VITE_FUNCTIONS_BASE_URL.");
+  return calendarServiceBase(normalizedFunctionsBaseUrl);
 };
 
 const handleFetchError = (error: unknown, fallback: string): never => {
@@ -87,7 +75,7 @@ const handleFetchError = (error: unknown, fallback: string): never => {
 
 const safeFetch = async (input: RequestInfo | URL, init?: RequestInit, fallback = "Network error.") => {
   try {
-    return await fetch(input, init);
+    return await fetch(input, { ...init, redirect: "error", signal: init?.signal ?? AbortSignal.timeout(15000) });
   } catch (error) {
     handleFetchError(error, fallback);
   }
@@ -110,9 +98,10 @@ const parseJson = async <T>(response: Response): Promise<T> => {
 };
 
 const authFetch = async (path: string, options?: RequestInit) => {
+  const base = getFunctionsBaseUrl();
   const token = await getIdToken();
   const response = await safeFetch(
-    `${getFunctionsBaseUrl()}${path}`,
+    `${base}${path}`,
     {
       ...options,
       headers: {
@@ -132,7 +121,7 @@ export const getCalendarAuthUrl = async () => {
   }
   const response = await authFetch("/oauth/url");
   const data = await parseJson<{ url: string }>(response);
-  return data.url;
+  return checkedCalendarAuthorization(data.url, getFunctionsBaseUrl());
 };
 
 export const getCalendarStatus = async (): Promise<CalendarStatus> => {
@@ -209,7 +198,7 @@ export const createCalendarEvent = async (input: CalendarEventInput) => {
 
 export const updateCalendarEvent = async (eventId: string, input: CalendarEventInput) => {
   if (isServerCalendarMode) {
-    const response = await authFetch(`/calendar/events/${eventId}`, {
+    const response = await authFetch(`/calendar/events/${encodeURIComponent(eventId)}`, {
       method: "PATCH",
       body: JSON.stringify(input)
     });
@@ -221,7 +210,7 @@ export const updateCalendarEvent = async (eventId: string, input: CalendarEventI
     throw new Error("Google Calendar is not connected.");
   }
   const response = await safeFetch(
-    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${eventId}`,
+    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
     {
       method: "PATCH",
       headers: {
@@ -242,7 +231,7 @@ export const updateCalendarEvent = async (eventId: string, input: CalendarEventI
 
 export const deleteCalendarEvent = async (eventId: string) => {
   if (isServerCalendarMode) {
-    const response = await authFetch(`/calendar/events/${eventId}`, {
+    const response = await authFetch(`/calendar/events/${encodeURIComponent(eventId)}`, {
       method: "DELETE"
     });
     if (!response.ok) {
@@ -256,7 +245,7 @@ export const deleteCalendarEvent = async (eventId: string) => {
     throw new Error("Google Calendar is not connected.");
   }
   const response = await safeFetch(
-    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${eventId}`,
+    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
     {
       method: "DELETE",
       headers: { Authorization: `Bearer ${token}` }

@@ -4,9 +4,11 @@ import {
   OAuthProvider,
   signInWithEmailAndPassword,
   signInWithPopup,
+  reauthenticateWithPopup,
   signOut as firebaseSignOut
 } from "firebase/auth";
 import { auth, googleProvider, isFirebaseConfigured } from "./firebase";
+import { browserCalendarStorage, writeCalendarSession } from "./calendarSession";
 
 const ensureFirebase = () => {
   if (!auth || !googleProvider || !isFirebaseConfigured) {
@@ -45,6 +47,7 @@ export const signOut = async () => {
   if (!auth || !isFirebaseConfigured) {
     return;
   }
+  writeCalendarSession(browserCalendarStorage(), null, null);
   await firebaseSignOut(auth);
 };
 
@@ -58,10 +61,15 @@ export const getIdToken = async () => {
 
 export const connectGoogleCalendar = async () => {
   ensureFirebase();
+  const user = auth?.currentUser;
+  if (!user || !user.providerData.some(provider => provider.providerId === "google.com")) {
+    throw new Error("Client-only calendar sync requires a signed-in Google-linked account. Use server sync for other accounts.");
+  }
   const provider = new GoogleAuthProvider();
   provider.addScope("https://www.googleapis.com/auth/calendar");
   provider.setCustomParameters({ prompt: "consent" });
-  const result = await signInWithPopup(auth, provider);
+  const result = await reauthenticateWithPopup(user, provider);
+  if (auth?.currentUser?.uid !== user.uid || result.user.uid !== user.uid) throw new Error("Account changed during calendar authorization.");
   const credential = GoogleAuthProvider.credentialFromResult(result);
   if (!credential?.accessToken) {
     throw new Error("No Google access token returned. Please try again.");

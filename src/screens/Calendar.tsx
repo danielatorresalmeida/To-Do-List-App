@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { HiChevronLeft, HiChevronRight } from "react-icons/hi2";
 import TabBar from "../components/TabBar";
 import {
@@ -14,6 +14,7 @@ import {
 import { connectGoogleCalendar } from "../services/auth";
 import { addTask, createTask, formatDate, loadTasks } from "../services/tasks";
 import { buildCalendarEventPayload } from "../services/taskSync";
+import { waitForCalendarPopup } from "../services/calendarPopup";
 
 const Calendar: React.FC = () => {
   const days = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
@@ -30,6 +31,12 @@ const Calendar: React.FC = () => {
   const [taskTitle, setTaskTitle] = useState("");
   const [taskDate, setTaskDate] = useState(() => formatDate(today));
   const [taskTime, setTaskTime] = useState("09:00");
+  const connectionAttempt = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    const attempt = connectionAttempt.current;
+    connectionAttempt.current = null;
+    attempt?.abort();
+  }, []);
 
   useEffect(() => {
     const checkStatus = async () => {
@@ -69,58 +76,53 @@ const Calendar: React.FC = () => {
   }, [calendarConnected]);
 
   const handleConnect = async () => {
+    if (connectionAttempt.current) return;
+    const controller = new AbortController();
+    connectionAttempt.current = controller;
     setStatus(null);
     setIsConnecting(true);
+    let popup: Window | null = null;
     try {
       if (isServerCalendarMode) {
-        const authUrl = await getCalendarAuthUrl();
-        const popup = window.open(authUrl, "google-calendar", "width=500,height=600");
-        if (!popup) {
-          throw new Error("Popup blocked. Please allow popups to connect Google Calendar.");
+        // Open synchronously from the click to avoid popup blockers.
+        popup = window.open("about:blank", "_blank", "width=500,height=600");
+        if (!popup) throw new Error("Popup blocked. Please allow popups to connect Google Calendar.");
+        const authorization = await getCalendarAuthUrl();
+        if (controller.signal.aborted) return;
+        // Set the listener before navigating. Unrelated messages cannot consume it.
+        const completion = waitForCalendarPopup(popup, authorization.origin, controller.signal);
+        try {
+          popup.location.href = authorization.url;
+          await completion;
+        } catch (error) {
+          controller.abort();
+          await completion.catch(() => {});
+          throw error;
         }
-        const handleMessage = async (event: MessageEvent) => {
-          if (event.data?.type !== "google-calendar-connected") {
-            return;
-          }
-          try {
-            const result = await getCalendarStatus();
-            setCalendarConnected(result.connected);
-            setStatus({ tone: "success", message: "Google Calendar connected successfully." });
-            setSessionExpired(false);
-          } catch (error) {
-            const message = error instanceof Error ? error.message : "Unable to confirm connection.";
-            setStatus({ tone: "error", message });
-          } finally {
-            setIsConnecting(false);
-          }
-        };
-        window.addEventListener("message", handleMessage, { once: true });
+        const result = await getCalendarStatus();
+        if (controller.signal.aborted) return;
+        if (!result.connected) throw new Error("The server has not confirmed the calendar connection.");
+        setCalendarConnected(true);
       } else {
         const result = await connectGoogleCalendar();
-        setCalendarAccessToken(result.accessToken);
+        if (controller.signal.aborted) return;
+        setCalendarAccessToken(result.accessToken, result.user.uid);
         setCalendarConnected(true);
-        setStatus({ tone: "success", message: "Google Calendar connected successfully." });
-        setSessionExpired(false);
-        setIsConnecting(false);
       }
+      setStatus({ tone: "success", message: "Google Calendar connected successfully." });
+      setSessionExpired(false);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unable to connect Google Calendar.";
-      setStatus({ tone: "error", message });
-      setSessionExpired(message.toLowerCase().includes("session expired"));
-      setIsConnecting(false);
+      // Navigation/unmount cancellation must not update a screen that is gone.
+      if (connectionAttempt.current === controller) {
+        const message = error instanceof Error ? error.message : "Unable to connect Google Calendar.";
+        setStatus({ tone: "error", message });
+        setSessionExpired(message.toLowerCase().includes("session expired"));
+      }
     } finally {
-      if (isServerCalendarMode) {
-        setTimeout(async () => {
-          try {
-            const result = await getCalendarStatus();
-            if (result.connected) {
-              setCalendarConnected(true);
-            }
-          } catch {
-            // ignore
-          }
-        }, 2000);
-        setTimeout(() => setIsConnecting(false), 12000);
+      if (popup && !popup.closed) popup.close();
+      if (connectionAttempt.current === controller) {
+        connectionAttempt.current = null;
+        setIsConnecting(false);
       }
     }
   };
