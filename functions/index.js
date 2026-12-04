@@ -4,7 +4,7 @@ const cors = require("cors");
 const functions = require("firebase-functions");
 const { onRequest } = require("firebase-functions/v2/https");
 const admin = require("firebase-admin");
-const { escapeHtml, validState, validCode, consumeState, configuredRedirect, configuredOrigins } = require("./oauth-security");
+const { escapeHtml, validState, validCode, consumeState, configuredRedirect, configuredOrigins, calendarEventPath } = require("./oauth-security");
 
 admin.initializeApp();
 
@@ -328,9 +328,7 @@ app.patch(
   wrap(async (req, res) => {
     const { eventId } = req.params;
     const { summary, description, start, end } = req.body || {};
-    if (!eventId) {
-      throw new Error("Missing event id.");
-    }
+    const eventPath = calendarEventPath(eventId);
     const accessToken = await getAccessToken(req.user.uid);
     const payload = {
       summary,
@@ -338,7 +336,7 @@ app.patch(
       start: { dateTime: start },
       end: { dateTime: end }
     };
-    const data = await callCalendarApi(accessToken, `/calendars/primary/events/${eventId}`, {
+    const data = await callCalendarApi(accessToken, eventPath, {
       method: "PATCH",
       body: JSON.stringify(payload)
     });
@@ -351,11 +349,9 @@ app.delete(
   requireAuth,
   wrap(async (req, res) => {
     const { eventId } = req.params;
-    if (!eventId) {
-      throw new Error("Missing event id.");
-    }
+    const eventPath = calendarEventPath(eventId);
     const accessToken = await getAccessToken(req.user.uid);
-    await callCalendarApi(accessToken, `/calendars/primary/events/${eventId}`, { method: "DELETE" });
+    await callCalendarApi(accessToken, eventPath, { method: "DELETE" });
     res.json({ ok: true });
   })
 );
