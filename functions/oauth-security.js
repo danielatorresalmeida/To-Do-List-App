@@ -66,4 +66,12 @@ function configuredOrigins(value, emulator = false) {
   }))];
 }
 
-module.exports = { escapeHtml, validState, validCode, consumeState, configuredRedirect, configuredOrigins };
+// A provider event identifier is a single opaque path segment. Reject
+// delimiters, encoded traversal and dot segments before building a request.
+function calendarEventPath(eventId) {
+  if (typeof eventId !== "string" || !/^[A-Za-z0-9_-]{1,1024}$/.test(eventId))
+    throw new Error("Invalid calendar event id.");
+  return "/calendars/primary/events/" + eventId;
+}
+
+module.exports = { escapeHtml, validState, validCode, consumeState, configuredRedirect, configuredOrigins, calendarEventPath };
